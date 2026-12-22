@@ -25,7 +25,9 @@ import weakref
 from functools import cached_property
 
 from pyeda.boolalg import boolfunc
-from pyeda.boolalg.expr import And, Or, exprvar
+from pyeda.boolalg.expr import (And, AndOp, Complement, EqualOp, IfThenElseOp,
+                                ImpliesOp, NotOp, Or, OrOp, Variable, XorOp,
+                                exprvar)
 
 # existing BDDVariable references
 _VARS = {}
@@ -131,21 +133,83 @@ def bddvar(name, index=None):
 
 
 def _expr2bddnode(expr):
-    """Convert an expression into a BDD node."""
-    if expr.is_zero():
-        return BDDNODEZERO
-    elif expr.is_one():
-        return BDDNODEONE
-    else:
-        top = expr.top
+    """Convert an expression into a BDD node.
 
-        # Register this variable
-        _ = bddvar(top.names, top.indices)
+    The BDD is built bottom-up: each operator combines its operands' BDDs with
+    _ite(), sharing one cache for this conversion. Splitting the whole
+    expression on one variable at a time instead redoes the same sub-results
+    over and over, exponentially often on wide ORs of ANDs.
+    """
+    ite_cache = {}
+    # Keyed by ExprNode.id(): each access to an operand wraps the same C node in a new ExprNode
+    node_cache = {}
 
-        root = top.uniqid
-        lo = _expr2bddnode(expr.restrict({top: 0}))
-        hi = _expr2bddnode(expr.restrict({top: 1}))
-        return _bddnode(root, lo, hi)
+    def cached_ite(f, g, h):
+        return _ite(f, g, h, ite_cache)
+
+    def negate(f):
+        return cached_ite(f, BDDNODEZERO, BDDNODEONE)
+
+    def build(ex):
+        """Yield each operand of ex to get its BDD node back, and return the node of ex."""
+        if ex.is_zero():
+            return BDDNODEZERO
+        if ex.is_one():
+            return BDDNODEONE
+        if isinstance(ex, Variable):
+            node = bddvar(ex.names, ex.indices).node
+        elif isinstance(ex, Complement):
+            node = negate((yield ~ex))
+        elif isinstance(ex, NotOp):
+            node = negate((yield ex.x))
+        elif isinstance(ex, AndOp):
+            node = BDDNODEONE
+            for x in ex.xs:
+                node = cached_ite(node, (yield x), BDDNODEZERO)
+                if node is BDDNODEZERO:
+                    break
+        elif isinstance(ex, OrOp):
+            node = BDDNODEZERO
+            for x in ex.xs:
+                node = cached_ite(node, BDDNODEONE, (yield x))
+                if node is BDDNODEONE:
+                    break
+        elif isinstance(ex, XorOp):
+            node = BDDNODEZERO
+            for x in ex.xs:
+                xnode = yield x
+                node = cached_ite(node, negate(xnode), xnode)
+        elif isinstance(ex, EqualOp):
+            all_true, all_false = BDDNODEONE, BDDNODEONE
+            for x in ex.xs:
+                xnode = yield x
+                all_true = cached_ite(all_true, xnode, BDDNODEZERO)
+                all_false = cached_ite(all_false, negate(xnode), BDDNODEZERO)
+            node = cached_ite(all_true, BDDNODEONE, all_false)
+        elif isinstance(ex, ImpliesOp):
+            node = cached_ite((yield ex.p), (yield ex.q), BDDNODEONE)
+        elif isinstance(ex, IfThenElseOp):
+            node = cached_ite((yield ex.s), (yield ex.d1), (yield ex.d0))
+        else:
+            raise TypeError(f"expr2bdd: unsupported expression type {type(ex).__name__}")
+        return node
+
+    # An explicit stack, because an expression can be nested deeper than Python's recursion limit
+    builds = [(expr.node.id(), build(expr))]
+    node = None
+    while builds:
+        exid, current = builds[-1]
+        try:
+            operand = current.send(node)
+        except StopIteration as finished:
+            node = node_cache[exid] = finished.value
+            builds.pop()
+        else:
+            operand_id = operand.node.id()
+            node = node_cache.get(operand_id)
+            if node is None:
+                builds.append((operand_id, build(operand)))
+    return node
 
 
 def expr2bdd(expr):
