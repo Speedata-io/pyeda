@@ -470,8 +470,12 @@ def _neg(node):
         return _bddnode(node.root, _neg(node.lo), _neg(node.hi))
 
 
-def _ite(f, g, h):
-    """Return node that results from recursively applying ITE(f, g, h)."""
+def _ite(f, g, h, cache=None):
+    """Return node that results from recursively applying ITE(f, g, h).
+
+    *cache* holds the results of earlier calls; pass the same dict to calls
+    that are likely to share sub-results.
+    """
     # ITE(f, 1, 0) = f
     if g is BDDNODEONE and h is BDDNODEZERO:
         return f
@@ -489,12 +493,21 @@ def _ite(f, g, h):
         return g
     else:
         # ITE(f, g, h) = ITE(x, ITE(fx', gx', hx'), ITE(fx, gx, hx))
-        root = min(node.root for node in (f, g, h) if node.root > 0)
-        npoint0 = {root: BDDNODEZERO}
-        npoint1 = {root: BDDNODEONE}
-        fv0, gv0, hv0 = [_restrict(node, npoint0) for node in (f, g, h)]
-        fv1, gv1, hv1 = [_restrict(node, npoint1) for node in (f, g, h)]
-        return _bddnode(root, _ite(fv0, gv0, hv0), _ite(fv1, gv1, hv1))
+        if cache is None:
+            cache = {}
+        key = (f, g, h)
+        try:
+            return cache[key]
+        except KeyError:
+            pass
+        root = min(node.root for node in key if node.root > 0)
+        # The nodes under a node have larger roots, so a node's cofactors on the
+        # smallest root are its children, or itself when it doesn't start there.
+        (fv0, fv1), (gv0, gv1), (hv0, hv1) = (
+            (node.lo, node.hi) if node.root == root else (node, node) for node in key
+        )
+        ret = cache[key] = _bddnode(root, _ite(fv0, gv0, hv0, cache), _ite(fv1, gv1, hv1, cache))
+        return ret
 
 
 def _restrict(node, npoint, cache=None):
