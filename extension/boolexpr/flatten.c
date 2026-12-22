@@ -46,6 +46,15 @@ static bool _cofactors(struct BoolExpr **fv0, struct BoolExpr **fv1,
 
 
 /*
+** The clause limit of the BX_ToCNFLimited() call in progress, 0 when none.
+** File-level instead of passed down every recursion: callers come through the
+** Python extension, which holds the GIL, so two conversions never overlap.
+*/
+static size_t _max_clauses = 0;
+static bool _over_max_clauses = false;
+
+
+/*
 ** Below this much scan work -- |arrays[0]| times the total length of the
 ** other arrays -- the plain nested scan in _common_items() beats indexing
 ** the other arrays: BX_Set_New() allocates a table and every insert mallocs
@@ -648,9 +657,12 @@ _lits_sig(struct BX_Array *xs)
 ** before it, so each clause is checked once against the survivors so far.
 ** Most pairs are rejected by their signatures alone: D <= C requires every
 ** bit of sig(D) to be set in sig(C).
+**
+** A survivor stays one, so with max_survivors != 0, stop at one survivor more
+** than that and drop the clauses not checked yet.
 */
 static size_t
-_absorb_arrays(size_t n, struct BX_Array **cs)
+_absorb_arrays(size_t n, struct BX_Array **cs, size_t max_survivors)
 {
     uint64_t *sigs;
     size_t kept = 0;
@@ -675,6 +687,11 @@ _absorb_arrays(size_t n, struct BX_Array **cs)
         else {
             sigs[kept] = sig;
             cs[kept++] = cs[i];
+            if (max_survivors != 0 && kept > max_survivors) {
+                for (size_t k = i + 1; k < n; ++k)
+                    BX_Array_Del(cs[k]);
+                break;
+            }
         }
     }
 
@@ -707,8 +724,8 @@ _item_lits(BX_Kind kind, struct BoolExpr *item)
 ** normal form it simplifies to is small; folding keeps the working set
 ** proportional to the normal form of the branches seen so far.
 **
-** If a step would produce more than DISTRIBUTE_MAX_PRODUCT clauses, gives up,
-** sets *too_large and returns NULL.
+** If a step would produce more than DISTRIBUTE_MAX_PRODUCT clauses, or leaves
+** more than _max_clauses, gives up, sets *too_large and returns NULL.
 */
 static struct BoolExpr *
 _distribute_fold(BX_Kind kind, size_t n, struct BX_Array **arrays,
@@ -734,7 +751,7 @@ _distribute_fold(BX_Kind kind, size_t n, struct BX_Array **arrays,
             return NULL;          // LCOV_EXCL_LINE
         }
     }
-    acc_len = _absorb_arrays(acc_len, acc);
+    acc_len = _absorb_arrays(acc_len, acc, 0);
     if (acc_len == SIZE_MAX) {
         _free_arrays(arrays[0]->length, acc); // LCOV_EXCL_LINE
         return NULL;                          // LCOV_EXCL_LINE
@@ -792,10 +809,15 @@ _distribute_fold(BX_Kind kind, size_t n, struct BX_Array **arrays,
         _free_arrays(acc_len, acc);
 
         acc = next;
-        acc_len = _absorb_arrays(next_len, next);
+        acc_len = _absorb_arrays(next_len, next, _max_clauses);
         if (acc_len == SIZE_MAX) {
             _free_arrays(next_len, next); // LCOV_EXCL_LINE
             return NULL;                  // LCOV_EXCL_LINE
+        }
+        if (_max_clauses != 0 && acc_len > _max_clauses) {
+            _free_arrays(acc_len, acc);
+            *too_large = true;
+            return NULL;
         }
     }
 
@@ -958,8 +980,8 @@ _distribute(BX_Kind kind, struct BoolExpr *nf)
                 rest = (kind == BX_OP_OR) ? _to_cnf(temp) : _to_dnf(temp);
                 BX_DecRef(temp);
                 if (rest == NULL) {
-                    BX_Array_Del(common); // LCOV_EXCL_LINE
-                    return NULL;          // LCOV_EXCL_LINE
+                    BX_Array_Del(common);
+                    return NULL;
                 }
             }
 
@@ -1001,8 +1023,16 @@ _distribute(BX_Kind kind, struct BoolExpr *nf)
         y = _distribute_fold(kind, length, arrays, &too_large);
         _free_arrays(length, arrays);
 
-        if (too_large)
+        if (too_large) {
+            /* Under a clause limit, give up rather than fall back: the
+            ** cofactor split is bounded by the variable count, not by the
+            ** limit, and can still run long. */
+            if (_max_clauses != 0) {
+                _over_max_clauses = true;
+                return NULL;
+            }
             y = _distribute_by_cofactor(kind, nf);
+        }
 
         return y;
     }
@@ -1071,6 +1101,7 @@ _absorb(struct BoolExpr *nf)
     struct BX_Array **arrays;
     unsigned int val;
     size_t count = 0;
+    size_t survivors = 0;
 
     arrays = _nf2arrays(nf);
     if (arrays == NULL)
@@ -1086,7 +1117,7 @@ _absorb(struct BoolExpr *nf)
     for (size_t i = 0; i < length; ++i)
         keep[i] = true;
 
-    for (size_t i = 0; i < (length-1); ++i) {
+    for (size_t i = 0; i < length; ++i) {
         if (keep[i]) {
             for (size_t j = i+1; j < length; ++j) {
                 val = _lits_cmp(arrays[i], arrays[j]);
@@ -1100,6 +1131,15 @@ _absorb(struct BoolExpr *nf)
                     break;
                 }
             }
+        }
+
+        /* keep[i] is final now: stop as soon as too many clauses survive */
+        survivors += (size_t) keep[i];
+        if (_max_clauses != 0 && survivors > _max_clauses) {
+            free(keep);
+            _free_arrays(length, arrays);
+            _over_max_clauses = true;
+            return NULL;
         }
     }
 
@@ -1256,6 +1296,28 @@ BX_ToCNF(struct BoolExpr *ex)
     BX_DecRef(nnf);
 
     _bx_mark_flags(cnf, BX_NNF | BX_SIMPLE);
+
+    return cnf;
+}
+
+
+struct BoolExpr *
+BX_ToCNFLimited(struct BoolExpr *ex, size_t max_clauses, bool *too_large)
+{
+    struct BoolExpr *cnf;
+
+    _max_clauses = max_clauses;
+    _over_max_clauses = false;
+    cnf = BX_ToCNF(ex);
+    *too_large = _over_max_clauses;
+    _max_clauses = 0;
+
+    /* A conjunction of literals is returned as it is, unchecked */
+    if (cnf != NULL && max_clauses != 0 && BX_IS_AND(cnf) && cnf->data.xs->length > max_clauses) {
+        BX_DecRef(cnf);
+        *too_large = true;
+        return NULL;
+    }
 
     return cnf;
 }

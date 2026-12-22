@@ -365,13 +365,14 @@ static PyObject *
 ExprNode_to_dnf(ExprNode *self);
 
 
-/* ExprNode.to_cnf() */
+/* ExprNode.to_cnf([max_clauses]) */
 PyDoc_STRVAR(to_cnf_doc,
-    "Return an expression in conjunctive normal form."
+    "Return an expression in conjunctive normal form.\n\n"
+    "With max_clauses, return None when that limit stops the conversion."
 );
 
 static PyObject *
-ExprNode_to_cnf(ExprNode *self);
+ExprNode_to_cnf(ExprNode *self, PyObject *args);
 
 
 /* ExprNode.complete_sum() */
@@ -402,7 +403,7 @@ ExprNode_methods[] = {
     {"to_binary",    (PyCFunction) ExprNode_to_binary,    METH_NOARGS, to_binary_doc},
     {"to_nnf",       (PyCFunction) ExprNode_to_nnf,       METH_NOARGS, to_nnf_doc},
     {"to_dnf",       (PyCFunction) ExprNode_to_dnf,       METH_NOARGS, to_dnf_doc},
-    {"to_cnf",       (PyCFunction) ExprNode_to_cnf,       METH_NOARGS, to_cnf_doc},
+    {"to_cnf",       (PyCFunction) ExprNode_to_cnf,       METH_VARARGS, to_cnf_doc},
     {"complete_sum", (PyCFunction) ExprNode_complete_sum, METH_NOARGS, complete_sum_doc},
 
     {NULL}  /* sentinel */
@@ -790,11 +791,22 @@ ExprNode_to_dnf(ExprNode *self)
 
 
 static PyObject *
-ExprNode_to_cnf(ExprNode *self)
+ExprNode_to_cnf(ExprNode *self, PyObject *args)
 {
+    Py_ssize_t max_clauses = 0;
+    bool too_large = false;
     struct BoolExpr *ex;
 
-    if ((ex = BX_ToCNF(self->ex)) == NULL) {
+    if (!PyArg_ParseTuple(args, "|n", &max_clauses))
+        return NULL;
+    if (max_clauses < 0) {
+        PyErr_SetString(PyExc_ValueError, "expected max_clauses >= 0");
+        return NULL;
+    }
+
+    if ((ex = BX_ToCNFLimited(self->ex, (size_t) max_clauses, &too_large)) == NULL) {
+        if (too_large)
+            Py_RETURN_NONE;
         PyErr_SetString(Error, "BX_ToCNF failed");
         return NULL;
     }
