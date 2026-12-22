@@ -44,6 +44,23 @@ def test_expr2bdd():
     assert f.node.hi.hi.hi == BDDNODEONE
 
 
+def test_negating_ops_on_a_wide_or():
+    """~, ^ and >> negate: an uncached walk over every path of a 40-term OR never finishes."""
+    pairs = [(bddvar("na", i), bddvar("nb", i)) for i in range(40)]
+    f = zero
+    for p, q in pairs:
+        f = f | (p & q)
+    # De Morgan: NOT of an OR of ANDs is an AND of ORs of the negated variables.
+    g = one
+    for p, q in pairs:
+        g = g & (~p | ~q)
+    assert ~f is g
+    assert f ^ f is zero
+    assert f ^ g is one
+    assert f >> f is one
+    assert f >> g is g
+
+
 def test_bdd2expr():
     ex = bdd2expr(a ^ b ^ c, conj=False)
     assert ex.equivalent(expr("a ^ b ^ c"))

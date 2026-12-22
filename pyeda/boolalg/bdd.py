@@ -460,14 +460,20 @@ class BDDVariable(boolfunc.Variable, BinaryDecisionDiagram):
         BinaryDecisionDiagram.__init__(self, node)
 
 
-def _neg(node):
+def _neg(node, cache=None):
     """Return the inverse of *node*."""
     if node is BDDNODEZERO:
         return BDDNODEONE
     elif node is BDDNODEONE:
         return BDDNODEZERO
     else:
-        return _bddnode(node.root, _neg(node.lo), _neg(node.hi))
+        if cache is None:
+            cache = {}
+        try:
+            return cache[node]
+        except KeyError:
+            ret = cache[node] = _bddnode(node.root, _neg(node.lo, cache), _neg(node.hi, cache))
+            return ret
 
 
 def _ite(f, g, h, cache=None):
