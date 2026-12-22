@@ -335,6 +335,20 @@ struct BoolExpr * BX_ToCNF(struct BoolExpr *);
 
 
 /*
+** Like BX_ToCNF(), but with at most max_clauses clauses (0 means no limit):
+** returns NULL and sets *too_large instead of a larger CNF.
+**
+** It can also report too_large for a CNF that would fit: the limit applies to
+** every intermediate result too, and a later step can still shrink one. Under a
+** limit, the conversion also gives up where BX_ToCNF() would fall back to
+** splitting on one variable at a time.
+**
+** NOTE: Returns a new reference.
+*/
+struct BoolExpr * BX_ToCNFLimited(struct BoolExpr *, size_t max_clauses, bool *too_large);
+
+
+/*
 ** Return a DNF expression that contains all prime implicants.
 **
 ** NOTE: Returns a new reference.

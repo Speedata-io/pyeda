@@ -648,6 +648,10 @@ def Exists(vs, ex):  # pragma: no cover
     return Or(*ex.cofactors(vs))
 
 
+class CNFTooLargeError(Exception):
+    """Expression.to_cnf() gave up under its max_clauses."""
+
+
 class _Clause:
     """Helper interface for operators in *clause* form."""
 
@@ -915,9 +919,25 @@ class Expression(boolfunc.Function):
             _verify_equivalent(self, result, "to_dnf")
             return result
 
-    def to_cnf(self):
-        """Return an equivalent expression in conjunctive normal form."""
-        node = self.node.to_cnf()
+    def to_cnf(self, max_clauses=None):
+        """Return an equivalent expression in conjunctive normal form.
+
+        With *max_clauses*, raise :class:`CNFTooLargeError` instead of
+        returning a CNF with more clauses than that. A limited conversion can
+        also raise for a CNF that would have fit, because the limit applies to
+        every intermediate result too, and a later step can still shrink one.
+        So set the limit well above the size you expect. A limited conversion
+        also gives up where an unlimited one would fall back to splitting on
+        one variable at a time.
+        """
+        if max_clauses is None:
+            node = self.node.to_cnf()
+        else:
+            if max_clauses < 1:
+                raise ValueError(f"expected max_clauses >= 1, got {max_clauses}")
+            node = self.node.to_cnf(max_clauses)
+            if node is None:
+                raise CNFTooLargeError(f"to_cnf(): gave up under max_clauses={max_clauses}")
         if node is self.node:
             return self
         else:

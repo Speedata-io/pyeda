@@ -6,10 +6,11 @@ Test expression Boolean functions
 import pytest
 
 from pyeda.boolalg.bfarray import exprvars
-from pyeda.boolalg.expr import (ITE, AchillesHeel, And, Equal, Expression,
-                                Implies, Majority, Mux, Nand, NHot, Nor, Not,
-                                One, OneHot, OneHot0, Or, Unequal, Xnor, Xor,
-                                Zero, expr, expr2dimacssat, exprvar)
+from pyeda.boolalg.expr import (ITE, AchillesHeel, And, CNFTooLargeError,
+                                Equal, Expression, Implies, Majority, Mux,
+                                Nand, NHot, Nor, Not, One, OneHot, OneHot0,
+                                Or, OrOp, Unequal, Xnor, Xor, Zero, expr,
+                                expr2dimacssat, exprvar)
 
 a, b, c, d, e, p, q, s = map(exprvar, "abcdepqs")
 
@@ -786,3 +787,36 @@ def test_complete_sum():
     f = ~v&x&y&z | ~v&~w&x | ~v&~x&~z | ~v&w&x&z | ~w&y&~z | v&~w&z | v&w&~x&z
     cs = ~v&~w&x | v&~w&y | ~v&~w&~z | v&~w&z | ~v&~x&~z | ~v&x&z | v&~x&z | ~w&x&y | ~w&x&z | ~w&y&~z
     assert f.complete_sum().equivalent(cs)
+
+
+def test_to_cnf_max_clauses():
+    xs = exprvars("mc", 30)
+    # An OR of three two-variable ANDs over distinct variables: 2**3 = 8 clauses.
+    small = Or(*(And(xs[i], xs[i + 1]) for i in range(0, 6, 2)))
+    assert small.to_cnf(max_clauses=8).equivalent(small)
+    assert str(small.to_cnf(max_clauses=8)) == str(small.to_cnf())
+    with pytest.raises(CNFTooLargeError, match="gave up under max_clauses=7"):
+        small.to_cnf(max_clauses=7)
+    with pytest.raises(ValueError):
+        small.to_cnf(max_clauses=0)
+    # An OR of ten three-variable ANDs: 3**10 = 59049 clauses; the limit stops the fold early.
+    wide = Or(*(And(*xs[i:i + 3]) for i in range(0, 30, 3)))
+    with pytest.raises(CNFTooLargeError):
+        wide.to_cnf(max_clauses=1000)
+    # ANDing two CNFs of 8 clauses each puts 16 side by side, past a limit of 10, with no
+    # distribution step that passes it.
+    other = Or(*(And(xs[i], xs[i + 1]) for i in range(6, 12, 2)))
+    assert len(other.to_cnf(max_clauses=10).xs) == 8
+    assert len(And(small, other).to_cnf().xs) == 16
+    with pytest.raises(CNFTooLargeError):
+        And(small, other).to_cnf(max_clauses=10)
+    # A conjunction of 11 literals is a CNF of 11 clauses, and needs no conversion.
+    with pytest.raises(CNFTooLargeError):
+        And(*xs[:11]).to_cnf(max_clauses=10)
+    # The limit applies to intermediate results too: this is one clause, after a step that leaves two.
+    p, q, r = xs[:3]
+    shrinking = Or(q, And(~p, ~r), And(p, ~q))
+    assert shrinking.to_cnf(max_clauses=2).equivalent(Or(p, q, ~r))
+    assert isinstance(shrinking.to_cnf(max_clauses=2), OrOp)
+    with pytest.raises(CNFTooLargeError):
+        shrinking.to_cnf(max_clauses=1)
