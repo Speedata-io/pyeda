@@ -136,6 +136,18 @@ def test_negating_ops_on_a_wide_or():
     assert f >> g is g
 
 
+def test_traversals_visit_each_node_once():
+    """A 40-term OR has 82 nodes and about 2**40 paths: a walk down every path would not finish."""
+    f = zero
+    for i in range(40):
+        f = f | (bddvar("ta", i) & bddvar("tb", i))
+    nodes = 2 * 40 + 2
+    assert len(list(f.dfs_preorder())) == nodes
+    assert len(list(f.dfs_postorder())) == nodes
+    assert len(list(f.bfs())) == nodes
+    assert len(f.support) == 2 * 40
+
+
 def test_bdd2expr():
     ex = bdd2expr(a ^ b ^ c, conj=False)
     assert ex.equivalent(expr("a ^ b ^ c"))

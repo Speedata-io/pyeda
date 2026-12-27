@@ -637,9 +637,10 @@ def _iter_all_paths(start, end, rand=False, path=tuple()):
 
 def _dfs_preorder(node, visited):
     """Iterate through nodes in DFS pre-order."""
-    if node not in visited:
-        visited.add(node)
-        yield node
+    if node in visited:
+        return
+    visited.add(node)
+    yield node
     if node.lo is not None:
         yield from _dfs_preorder(node.lo, visited)
     if node.hi is not None:
@@ -648,13 +649,14 @@ def _dfs_preorder(node, visited):
 
 def _dfs_postorder(node, visited):
     """Iterate through nodes in DFS post-order."""
+    if node in visited:
+        return
     if node.lo is not None:
         yield from _dfs_postorder(node.lo, visited)
     if node.hi is not None:
         yield from _dfs_postorder(node.hi, visited)
-    if node not in visited:
-        visited.add(node)
-        yield node
+    visited.add(node)
+    yield node
 
 
 def _bfs(node, visited):
