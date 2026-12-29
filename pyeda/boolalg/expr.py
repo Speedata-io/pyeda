@@ -652,6 +652,10 @@ class CNFTooLargeError(Exception):
     """Expression.to_cnf() gave up under its max_clauses."""
 
 
+class DNFTooLargeError(Exception):
+    """Expression.to_dnf() gave up under its max_clauses."""
+
+
 class _Clause:
     """Helper interface for operators in *clause* form."""
 
@@ -909,9 +913,22 @@ class Expression(boolfunc.Function):
         else:
             return _expr(node)
 
-    def to_dnf(self):
-        """Return an equivalent expression in disjunctive normal form."""
-        node = self.node.to_dnf()
+    def to_dnf(self, max_clauses=None):
+        """Return an equivalent expression in disjunctive normal form.
+
+        With *max_clauses*, raise :class:`DNFTooLargeError` instead of
+        returning a DNF with more clauses than that. As with
+        :meth:`to_cnf`, a limited conversion can raise for a DNF that would
+        have fit.
+        """
+        if max_clauses is None:
+            node = self.node.to_dnf()
+        else:
+            if max_clauses < 1:
+                raise ValueError(f"expected max_clauses >= 1, got {max_clauses}")
+            node = self.node.to_dnf(max_clauses)
+            if node is None:
+                raise DNFTooLargeError(f"to_dnf(): gave up under max_clauses={max_clauses}")
         if node is self.node:
             return self
         else:

@@ -7,10 +7,10 @@ import pytest
 
 from pyeda.boolalg.bfarray import exprvars
 from pyeda.boolalg.expr import (ITE, AchillesHeel, And, CNFTooLargeError,
-                                Equal, Expression, Implies, Majority, Mux,
-                                Nand, NHot, Nor, Not, One, OneHot, OneHot0,
-                                Or, OrOp, Unequal, Xnor, Xor, Zero, expr,
-                                expr2dimacssat, exprvar)
+                                DNFTooLargeError, Equal, Expression, Implies,
+                                Majority, Mux, Nand, NHot, Nor, Not, One,
+                                OneHot, OneHot0, Or, OrOp, Unequal, Xnor, Xor,
+                                Zero, expr, expr2dimacssat, exprvar)
 
 a, b, c, d, e, p, q, s = map(exprvar, "abcdepqs")
 
@@ -820,3 +820,26 @@ def test_to_cnf_max_clauses():
     assert isinstance(shrinking.to_cnf(max_clauses=2), OrOp)
     with pytest.raises(CNFTooLargeError):
         shrinking.to_cnf(max_clauses=1)
+
+
+def test_to_dnf_max_clauses():
+    xs = exprvars("md", 30)
+    # An AND of three two-variable ORs over distinct variables: 2**3 = 8 clauses.
+    small = And(*(Or(xs[i], xs[i + 1]) for i in range(0, 6, 2)))
+    assert small.to_dnf(max_clauses=8).equivalent(small)
+    assert str(small.to_dnf(max_clauses=8)) == str(small.to_dnf())
+    with pytest.raises(DNFTooLargeError, match="gave up under max_clauses=7"):
+        small.to_dnf(max_clauses=7)
+    with pytest.raises(ValueError):
+        small.to_dnf(max_clauses=0)
+    # An AND of ten three-variable ORs: 3**10 = 59049 clauses; the limit stops the fold early.
+    wide = And(*(Or(*xs[i:i + 3]) for i in range(0, 30, 3)))
+    with pytest.raises(DNFTooLargeError):
+        wide.to_dnf(max_clauses=1000)
+    # ORing two DNFs of 8 clauses each puts 16 side by side, past a limit of 10, with no
+    # distribution step that passes it.
+    other = And(*(Or(xs[i], xs[i + 1]) for i in range(6, 12, 2)))
+    assert len(other.to_dnf(max_clauses=10).xs) == 8
+    assert len(Or(small, other).to_dnf().xs) == 16
+    with pytest.raises(DNFTooLargeError):
+        Or(small, other).to_dnf(max_clauses=10)

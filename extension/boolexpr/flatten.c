@@ -46,7 +46,8 @@ static bool _cofactors(struct BoolExpr **fv0, struct BoolExpr **fv1,
 
 
 /*
-** The clause limit of the BX_ToCNFLimited() call in progress, 0 when none.
+** The clause limit of the BX_ToCNFLimited() or BX_ToDNFLimited() call in
+** progress, 0 when none.
 ** File-level instead of passed down every recursion: callers come through the
 ** Python extension, which holds the GIL, so two conversions never overlap.
 */
@@ -1301,25 +1302,44 @@ BX_ToCNF(struct BoolExpr *ex)
 }
 
 
-struct BoolExpr *
-BX_ToCNFLimited(struct BoolExpr *ex, size_t max_clauses, bool *too_large)
+/*
+** Run to_nf() under a clause limit. clause_join is the operator that joins
+** the result's clauses: AND for a CNF, OR for a DNF.
+*/
+static struct BoolExpr *
+_to_nf_limited(struct BoolExpr * (*to_nf)(struct BoolExpr *), BX_Kind clause_join,
+               struct BoolExpr *ex, size_t max_clauses, bool *too_large)
 {
-    struct BoolExpr *cnf;
+    struct BoolExpr *nf;
 
     _max_clauses = max_clauses;
     _over_max_clauses = false;
-    cnf = BX_ToCNF(ex);
+    nf = to_nf(ex);
     *too_large = _over_max_clauses;
     _max_clauses = 0;
 
-    /* A conjunction of literals is returned as it is, unchecked */
-    if (cnf != NULL && max_clauses != 0 && BX_IS_AND(cnf) && cnf->data.xs->length > max_clauses) {
-        BX_DecRef(cnf);
+    /* A conjunction of literals (for a CNF) is returned as it is, unchecked */
+    if (nf != NULL && max_clauses != 0 && nf->kind == clause_join && nf->data.xs->length > max_clauses) {
+        BX_DecRef(nf);
         *too_large = true;
         return NULL;
     }
 
-    return cnf;
+    return nf;
+}
+
+
+struct BoolExpr *
+BX_ToCNFLimited(struct BoolExpr *ex, size_t max_clauses, bool *too_large)
+{
+    return _to_nf_limited(BX_ToCNF, BX_OP_AND, ex, max_clauses, too_large);
+}
+
+
+struct BoolExpr *
+BX_ToDNFLimited(struct BoolExpr *ex, size_t max_clauses, bool *too_large)
+{
+    return _to_nf_limited(BX_ToDNF, BX_OP_OR, ex, max_clauses, too_large);
 }
 
 
