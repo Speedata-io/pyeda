@@ -349,6 +349,14 @@ struct BoolExpr * BX_ToCNFLimited(struct BoolExpr *, size_t max_clauses, bool *t
 
 
 /*
+** Like BX_ToDNF(), with a clause limit that works as in BX_ToCNFLimited().
+**
+** NOTE: Returns a new reference.
+*/
+struct BoolExpr * BX_ToDNFLimited(struct BoolExpr *, size_t max_clauses, bool *too_large);
+
+
+/*
 ** Return a DNF expression that contains all prime implicants.
 **
 ** NOTE: Returns a new reference.
