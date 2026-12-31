@@ -98,7 +98,7 @@ PyDoc_STRVAR(id_doc,
 static PyObject *
 ExprNode_id(ExprNode *self)
 {
-    return PyLong_FromLong((long) self->ex);
+    return PyLong_FromVoidPtr(self->ex);
 }
 
 
