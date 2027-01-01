@@ -15,7 +15,7 @@ jobs:
       matrix:
         # Not ubuntu-latest (26.04): its Docker breaks networking in the i686 containers.
         # https://github.com/actions/runner-images/issues/14790
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-latest]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
